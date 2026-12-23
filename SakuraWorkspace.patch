@@ -1,0 +1,724 @@
+diff --git a/WORKSPACE.md b/WORKSPACE.md
+new file mode 100644
+index 0000000..c03de2c
+--- /dev/null
++++ b/WORKSPACE.md
+@@ -0,0 +1,34 @@
++# Sakura Workspace
++
++非公式のサクラエディタ改造版です。サクラエディタの編集エンジンをそのまま使い、
++専用のワークスペース・ファイルツリーを追加する実験的なフォークです。
++
++上流: https://github.com/sakura-editor/sakura
++ベースコミット: `35fdf0bdde755925d6f14cf8ca22783d06d7393c` (master snapshot)
++原作者およびライセンス: LICENSE および既存の各ファイルを参照。Zlibライセンスの表示を保持しています。
++本家・公式配布物ではありません。
++
++## 実装
++- 編集フレームに独立したWin32 TreeViewペインを追加。
++- フォルダー選択 / 再読み込み / 開閉トグル。
++- ディレクトリ優先・名前順表示、展開された階層だけ列挙。
++- ファイルをダブルクリックしてサクラ本来のファイル読み込み・タブ機構に渡す。
++- グループ内の既存タブに選択ルートを同期し、新規タブには子プロセスの環境変数で引き継ぐ。
++- 既定でサクラ本来のタブバー・タブ閉じるボタンを表示する。
++- フォーク側の名前付き共有メモリ / mutex / イベント / ウィンドウクラスを分離。
++- 小さなウィンドウ、印刷プレビュー、アウトライン・ミニマップとの共存を考慮。
++
++## 動作制限
++- フォルダーごとに最大2000項目。展開状態はタブ間で同期しない。
++- Windows MAX_PATHを超えるパスは未対応。ディレクトリのジャンクション等は展開しない。
++- ファイル監視、ドラッグ&ドロップ、Git表示、ターミナル、ワークスペース履歴の永続化は未実装。
++- ネットワーク/低速ドライブの列挙はUIスレッドで行われるため、待ち時間が発生しうる。
++- 試験時は通常版とは別フォルダーに展開し、既存のsakura.iniや関連付け設定を変更しないこと。
++- 元のソースZIPにはサブモジュールの内容は含まれていません。完全ビルドにはGitHub上のフォークとサブモジュールが必要です。
++
++## ビルドと検証
++- 新規ペイン単体は LLVM-MinGW 20261006 (Clang 23.1.3) で C++20, -Wall -Wextra -Werror を指定してクロスコンパイル・リンク完了。
++- この時点ではフォーク本体のMSVCコンパイル・Windows実機試験は未実施。
++- `.github/workflows/workspace-preview.yml` を使用して GitHub Actions にてWindows x64 Releaseを手動でビルドする計画。
++- 上流の自動CIをむやみに開始しないよう、この新規ワークフローは workflow_dispatch のみ。
++- `tools/workspace/pane-smoke.cpp` は新規ペイン単体の検証プログラム。フォーク本体ではない。
+diff --git a/sakura_core/config/system_constants.h b/sakura_core/config/system_constants.h
+index 1d22aad..8885d45 100644
+--- a/sakura_core/config/system_constants.h
++++ b/sakura_core/config/system_constants.h
+@@ -554,58 +554,58 @@
+ */
+ #define N_SHAREDATA_VERSION		183
+ #define STR_SHAREDATA_VERSION	NUM_TO_STR(N_SHAREDATA_VERSION)
+-#define	GSTR_SHAREDATA	(L"SakuraShareData" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_) _T(STR_SHAREDATA_VERSION))
++#define	GSTR_SHAREDATA	(L"SakuraWorkspaceShareData" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_) _T(STR_SHAREDATA_VERSION))
+ 
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ //                      ミューテックス                         //
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ 
+ //! アプリケーション実行検出用(インストーラで使用)
+-#define	GSTR_MUTEX_SAKURA					L"MutexSakuraEditor"
++#define	GSTR_MUTEX_SAKURA					L"MutexSakuraWorkspace"
+ 
+ //! コントロールプロセス
+-#define	GSTR_MUTEX_SAKURA_CP				(L"MutexSakuraEditorCP"				_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_CP				(L"MutexSakuraWorkspaceCP"				_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //! ノーマルプロセス初期化同期
+-#define	GSTR_MUTEX_SAKURA_INIT				(L"MutexSakuraEditorInit"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_INIT				(L"MutexSakuraWorkspaceInit"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //! ノード操作同期
+-#define	GSTR_MUTEX_SAKURA_EDITARR			(L"MutexSakuraEditorEditArr"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_EDITARR			(L"MutexSakuraWorkspaceEditArr"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //DLLSHARE Work操作同期
+-#define	GSTR_MUTEX_SAKURA_SHAREWORK			(L"MutexSakuraEditorShareWork"		_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_SHAREWORK			(L"MutexSakuraWorkspaceShareWork"		_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //! 強調キーワードロック
+-#define	GSTR_MUTEX_SAKURA_KEYWORD			(L"MutexSakuraEditorKeyword"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_KEYWORD			(L"MutexSakuraWorkspaceKeyword"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //タイプ別設定転送用
+-#define	GSTR_MUTEX_SAKURA_DOCTYPE			(L"MutexSakuraEditorDocType"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_MUTEX_SAKURA_DOCTYPE			(L"MutexSakuraWorkspaceDocType"			_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ //                         イベント                            //
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ 
+ //! 初期化完了イベント
+-#define	GSTR_EVENT_SAKURA_CP_INITIALIZED	(L"EventSakuraEditorCPInitialized"	_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_EVENT_SAKURA_CP_INITIALIZED	(L"EventSakuraWorkspaceCPInitialized"	_T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //! 初期化完了イベント
+-inline constexpr std::wstring_view GSTR_EVENT_SAKURA_EP_INITIALIZED = L"EventSakuraEditorEPInitialized_{:d}";
++inline constexpr std::wstring_view GSTR_EVENT_SAKURA_EP_INITIALIZED = L"EventSakuraWorkspaceEPInitialized_{:d}";
+ 
+ //! Grep完了イベント
+-inline constexpr std::wstring_view GSTR_EVENT_SAKURA_GREP_COMPLETED = L"EventSakuraEditorGrepCompleted_{:d}";
++inline constexpr std::wstring_view GSTR_EVENT_SAKURA_GREP_COMPLETED = L"EventSakuraWorkspaceGrepCompleted_{:d}";
+ 
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ //                     ウィンドウクラス                        //
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ 
+ //! コントロールトレイ
+-#define	GSTR_CEDITAPP		(L"CControlTray" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)		_T(STR_SHAREDATA_VERSION))
++#define	GSTR_CEDITAPP		(L"CWorkspaceControlTray" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)		_T(STR_SHAREDATA_VERSION))
+ 
+ //! メインウィンドウ
+-#define	GSTR_EDITWINDOWNAME	(L"TextEditorWindow" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
++#define	GSTR_EDITWINDOWNAME	(L"SakuraWorkspaceEditorWindow" _T(CON_SKR_MACHINE_SUFFIX_) _T(_CODE_SUFFIX_) _T(_DEBUG_SUFFIX_)	_T(STR_SHAREDATA_VERSION))
+ 
+ //! ビュー
+-#define	GSTR_VIEWNAME		(L"SakuraView"												_T(STR_SHAREDATA_VERSION))
++#define	GSTR_VIEWNAME		(L"SakuraWorkspaceView"												_T(STR_SHAREDATA_VERSION))
+ 
+ // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- //
+ //                         リソース                            //
+diff --git a/sakura_core/env/CShareData.cpp b/sakura_core/env/CShareData.cpp
+index 73069a5..06e4c95 100644
+--- a/sakura_core/env/CShareData.cpp
++++ b/sakura_core/env/CShareData.cpp
+@@ -300,7 +300,7 @@ void CShareData::InitShareData()
+ 		{
+ 			CommonSetting_TabBar& sTabBar = m_pShareData->m_Common.m_sTabBar;
+ 
+-			sTabBar.m_bDispTabWnd = FALSE;			//タブウインドウ表示	//@@@ 2003.05.31 MIK
++			sTabBar.m_bDispTabWnd = TRUE; // Sakura Workspace: tabs by default			//タブウインドウ表示	//@@@ 2003.05.31 MIK
+ 			sTabBar.m_bDispTabWndMultiWin = FALSE;	//タブウインドウ表示	//@@@ 2003.05.31 MIK
+ 			wcscpy(	//@@@ 2003.06.13 MIK
+ 				sTabBar.m_szTabWndCaption,
+@@ -308,7 +308,7 @@ void CShareData::InitShareData()
+ 			);
+ 			sTabBar.m_bSameTabWidth = FALSE;			//タブを等幅にする			//@@@ 2006.01.28 ryoji
+ 			sTabBar.m_bDispTabIcon = FALSE;			//タブにアイコンを表示する	//@@@ 2006.01.28 ryoji
+-			sTabBar.m_bDispTabClose = DISPTABCLOSE_NO;	//タブに閉じるボタンを表示する	//@@@ 2012.04.14 syat
++			sTabBar.m_bDispTabClose = DISPTABCLOSE_ALLWAYS; // Sakura Workspace	//タブに閉じるボタンを表示する	//@@@ 2012.04.14 syat
+ 			sTabBar.m_bSortTabList = TRUE;			//タブ一覧をソートする		//@@@ 2006.05.10 ryoji
+ 			sTabBar.m_bTab_RetainEmptyWin = TRUE;	// 最後のファイルが閉じられたとき(無題)を残す	// 2007.02.11 genta
+ 			sTabBar.m_bTab_CloseOneWin = FALSE;	// タブモードでもウィンドウの閉じるボタンで現在のファイルのみ閉じる	// 2007.02.11 genta
+diff --git a/sakura_core/window/CEditWnd.cpp b/sakura_core/window/CEditWnd.cpp
+index cdcbb47..4900045 100644
+--- a/sakura_core/window/CEditWnd.cpp
++++ b/sakura_core/window/CEditWnd.cpp
+@@ -370,7 +370,8 @@ void CEditWnd::UpdateCaption()
+ 
+ 	//キャプション更新
+ 	CSakuraEnvironment::ExpandParameter( pszWindowCaptionFormat, pszCap, int(std::size(pszCap)) );
+-	::SetWindowText( GetHwnd(), pszCap );
++	const std::wstring workspaceCaption = std::wstring(pszCap) + L" | Sakura Workspace (unofficial)";
++	::SetWindowTextW(GetHwnd(), workspaceCaption.c_str());
+ 
+ 	//タブウインドウのファイル名を通知
+ 	CSakuraEnvironment::ExpandParameter( pszTabCaptionFormat, pszCap, int(std::size(pszCap)) );
+@@ -763,6 +764,9 @@ HWND CEditWnd::CreateMainWnd(
+ 
+ 	// -- -- -- -- 子ウィンドウ作成 -- -- -- -- //
+ 
++	/* Sakura Workspace: native workspace sidebar. */
++	m_workspacePane.Create(hWnd, GetAppInstance());
++
+ 	/* 分割フレーム作成 */
+ 	m_cSplitterWnd.Create( GetHwnd() );
+ 
+@@ -810,6 +814,7 @@ HWND CEditWnd::CreateMainWnd(
+ 	//TODO: いつか削除する
+ 	// 画面表示直前にDispatchEventを有効化する
+ 	::SetWindowLongPtr( GetHwnd(), GWLP_USERDATA, (LONG_PTR)this );
++	m_workspacePane.RestoreInherited();
+ 
+ 	//TODO: 処理内容を精査する
+ 	// 内部でウィンドウを表示しているが、このタイミングはまだ初期処理が終わってない。
+@@ -1534,6 +1539,20 @@ LRESULT CEditWnd::DispatchEvent(
+ 
+ 	case WM_NOTIFY:
+ 		pnmh = (LPNMHDR) lParam;
++		if (pnmh && m_workspacePane.IsTree(pnmh->hwndFrom)) {
++			const auto path = m_workspacePane.OnNotify(*pnmh);
++			if (!path.empty()) {
++				const auto attr = ::GetFileAttributesW(path.c_str());
++				if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
++					::MessageBoxW(GetHwnd(), L"ファイルが見つかりません。ツリーを更新してください。", L"Sakura Workspace", MB_OK | MB_ICONWARNING);
++					return 0L;
++				}
++				// Open with the original Sakura editor, not a second text engine.
++				const SLoadInfo load(path.c_str(), CODE_AUTODETECT, false);
++				CControlTray::OpenNewEditor(GetAppInstance(), GetHwnd(), load, nullptr, true, nullptr, false);
++			}
++			return 0L;
++		}
+ 		//	From Here Feb. 15, 2004 genta
+ 		//	ステータスバーのダブルクリックでモード切替ができるようにする
+ 		if( m_cStatusBar.GetStatusHwnd() && pnmh->hwndFrom == m_cStatusBar.GetStatusHwnd() ){
+@@ -1640,7 +1659,37 @@ LRESULT CEditWnd::DispatchEvent(
+ 			break;
+ 		}
+ 		return 0L;
++	case WM_COPYDATA:
++		if (const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
++			data && data->dwData == CWorkspacePane::CopyDataId) {
++			return WorkspaceReceiveRoot(reinterpret_cast<HWND>(wParam), data) ? TRUE : FALSE;
++		}
++		return ::DefWindowProcW(hwnd, uMsg, wParam, lParam);
+ 	case WM_COMMAND:
++		if (HIWORD(wParam) == BN_CLICKED) {
++			const auto action = m_workspacePane.ButtonAction(reinterpret_cast<HWND>(lParam));
++			if (action == CWorkspacePane::Action::Toggle) {
++				m_workspacePane.Toggle();
++				RECT area{};
++				::GetClientRect(GetHwnd(), &area);
++				OnSize2(m_nWinSizeType, MAKELONG(area.right, area.bottom), false);
++				return 0L;
++			}
++			if (action == CWorkspacePane::Action::Choose) {
++				WCHAR folder[MAX_PATH]{};
++				const auto initial = m_workspacePane.Root().empty()
++					? GetDocument()->m_cDocFile.GetFilePathClass().GetDirPath() : m_workspacePane.Root();
++				if (SelectDir(GetHwnd(), L"ワークスペースのフォルダーを開く", initial, folder)) {
++					if (m_workspacePane.SetRoot(folder, true)) WorkspaceBroadcastRoot();
++					else ::MessageBoxW(GetHwnd(), L"フォルダーを開けませんでした。", L"Sakura Workspace", MB_OK | MB_ICONWARNING);
++				}
++				return 0L;
++			}
++			if (action == CWorkspacePane::Action::Refresh) {
++				m_workspacePane.Refresh();
++				return 0L;
++			}
++		}
+ 		OnCommand( HIWORD(wParam), LOWORD(wParam), (HWND) lParam );
+ 		return 0L;
+ 	case WM_INITMENUPOPUP:
+@@ -1661,6 +1710,7 @@ LRESULT CEditWnd::DispatchEvent(
+ 		}
+ 		return 0L;
+ 	case WM_DESTROY:
++		m_workspacePane.Destroy();
+ 		if( m_pShareData->m_sFlags.m_bRecordingKeyMacro ){					/* キーボードマクロの記録中 */
+ 			if( m_pShareData->m_sFlags.m_hwndRecordingKeyMacro == GetHwnd() ){	/* キーボードマクロを記録中のウィンドウ */
+ 				m_pShareData->m_sFlags.m_bRecordingKeyMacro = FALSE;			/* キーボードマクロの記録中 */
+@@ -3185,6 +3235,45 @@ void CEditWnd::PrintPreviewModeONOFF( void )
+ 	return;
+ }
+ 
++// Share the explicitly chosen workspace root with existing tabs in this group.
++void CEditWnd::WorkspaceBroadcastRoot()
++{
++	if (m_workspacePane.Root().empty() || !m_pShareData->m_Common.m_sTabBar.m_bDispTabWnd ||
++		m_pShareData->m_Common.m_sTabBar.m_bDispTabWndMultiWin) return;
++	auto* own = CAppNodeManager::getInstance()->GetEditNode(GetHwnd());
++	if (!own) return;
++	const int group = own->m_nGroup;
++	std::vector<HWND> targets;
++	CAppNodeGroupHandle groupHandle(group);
++	for (int i = 0; i < MAX_EDITWINDOWS; ++i) {
++		const auto* node = groupHandle.GetEditNodeAt(i);
++		if (!node) break;
++		if (node->m_nGroup == group && node->m_hWnd != GetHwnd()) targets.push_back(node->m_hWnd);
++	}
++	std::wstring root = m_workspacePane.Root();
++	COPYDATASTRUCT data{ CWorkspacePane::CopyDataId,
++		static_cast<DWORD>((root.size() + 1) * sizeof(wchar_t)), root.data() };
++	for (HWND target : targets) {
++		DWORD_PTR unused{};
++		::SendMessageTimeoutW(target, WM_COPYDATA, reinterpret_cast<WPARAM>(GetHwnd()),
++			reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG | SMTO_BLOCK, 150, &unused);
++	}
++}
++
++bool CEditWnd::WorkspaceReceiveRoot(HWND sender, const COPYDATASTRUCT* data)
++{
++	if (!sender || sender == GetHwnd() || !data || !data->lpData ||
++		data->cbData < sizeof(wchar_t) || data->cbData > MAX_PATH * sizeof(wchar_t) ||
++		data->cbData % sizeof(wchar_t)) return false;
++	const auto* own = CAppNodeManager::getInstance()->GetEditNode(GetHwnd());
++	const auto* from = CAppNodeManager::getInstance()->GetEditNode(sender);
++	if (!own || !from || own->m_nGroup != from->m_nGroup) return false;
++	const auto* begin = static_cast<const wchar_t*>(data->lpData);
++	const auto size = data->cbData / sizeof(wchar_t);
++	if (begin[size - 1] != L'\0' || std::find(begin, begin + size - 1, L'\0') != begin + size - 1) return false;
++	return m_workspacePane.SetRoot(std::wstring(begin, size - 1), false);
++}
++
+ /* WM_SIZE 処理 */
+ LRESULT CEditWnd::OnSize( WPARAM wParam, LPARAM lParam )
+ {
+@@ -3480,14 +3569,18 @@ LRESULT CEditWnd::OnSize2( WPARAM wParam, LPARAM lParam, bool bUpdateStatus )
+ 		m_cMiniMapView.SplitBoxOnOff( FALSE, FALSE, bMiniMapSizeBox );
+ 	}
+ 
+-	::MoveWindow(
+-		m_cSplitterWnd.GetHwnd(),
+-		(eDockSideFL == DOCKSIDE_LEFT)? nFuncListWidth: 0,
+-		(eDockSideFL == DOCKSIDE_TOP)? nTop + nFuncListHeight: nTop,	//@@@ 2003.05.31 MIK
+-		((eDockSideFL == DOCKSIDE_LEFT || eDockSideFL == DOCKSIDE_RIGHT)? cx - nFuncListWidth: cx) - nMiniMapWidth,
+-		(eDockSideFL == DOCKSIDE_TOP || eDockSideFL == DOCKSIDE_BOTTOM)? nHeight - nFuncListHeight: nHeight,	//@@@ 2003.05.31 MIK
+-		TRUE
+-	);
++	// Sakura Workspace: allocate space after existing docked controls,
++	// preserving all original split views, tab bar, outline and minimap.
++	const int editLeft = (eDockSideFL == DOCKSIDE_LEFT) ? nFuncListWidth : 0;
++	const int editTop = (eDockSideFL == DOCKSIDE_TOP) ? nTop + nFuncListHeight : nTop;
++	const int editWidth = (std::max)(0, ((eDockSideFL == DOCKSIDE_LEFT || eDockSideFL == DOCKSIDE_RIGHT)
++		? cx - nFuncListWidth : cx) - nMiniMapWidth);
++	const int editHeight = (std::max)(0, (eDockSideFL == DOCKSIDE_TOP || eDockSideFL == DOCKSIDE_BOTTOM)
++		? nHeight - nFuncListHeight : nHeight);
++	const int workspaceWidth = m_workspacePane.Layout(editLeft, editTop, editWidth, editHeight,
++		DpiScaleX(250), DpiScaleX(32), DpiScaleY(27), !m_pPrintPreview && wParam != SIZE_MINIMIZED);
++	::MoveWindow(m_cSplitterWnd.GetHwnd(), editLeft + workspaceWidth, editTop,
++		editWidth - workspaceWidth, editHeight, TRUE);
+ 	//@@@ To 2003.05.31 MIK
+ 
+ 	/* 印刷プレビューモードか */
+diff --git a/sakura_core/window/CEditWnd.h b/sakura_core/window/CEditWnd.h
+index 5672d4f..123cd97 100644
+--- a/sakura_core/window/CEditWnd.h
++++ b/sakura_core/window/CEditWnd.h
+@@ -35,6 +35,7 @@
+ #include "CMainStatusBar.h"
+ #include "view/CEditView.h"
+ #include "window/CSplitterWnd.h"
++#include "window/CWorkspacePane.h" // Sakura Workspace (unofficial)
+ #include "basis/CMyRect.h"
+ #include "dlg/CDlgFind.h"
+ #include "dlg/CDlgReplace.h"
+@@ -378,6 +379,9 @@ private:
+ 	// 2010.04.10 Moca  public -> private. 起動直後は[0]のみ有効 4つとは限らないので注意
+ 	CEditViewsArray	m_pcEditViewArr{};	//!< ビュー
+ 	CEditView*		m_pcEditView;		//!< 有効なビュー
++	CWorkspacePane m_workspacePane; // Sakura Workspace sidebar
++	void WorkspaceBroadcastRoot();
++	bool WorkspaceReceiveRoot(HWND sender, const COPYDATASTRUCT* data);
+ 	CMiniMapView	m_cMiniMapView;		//!< ミニマップ
+ 	int				m_nActivePaneIndex = 0;	//!< 有効なビューのindex
+ 	int				m_nEditViewCount = 1;	//!< 有効なビューの数
+diff --git a/sakura_core/window/CWorkspacePane.h b/sakura_core/window/CWorkspacePane.h
+new file mode 100644
+index 0000000..19fadb0
+--- /dev/null
++++ b/sakura_core/window/CWorkspacePane.h
+@@ -0,0 +1,281 @@
++﻿/*
++    Sakura Workspace - unofficial modified Sakura Editor.
++    New code for a native, non-recursive workspace file sidebar.
++    SPDX-License-Identifier: Zlib
++*/
++#pragma once
++
++#include <windows.h>
++#include <commctrl.h>
++#include <algorithm>
++#include <map>
++#include <string>
++#include <vector>
++#include <utility>
++#include <initializer_list>
++
++class CWorkspacePane final
++{
++public:
++    enum class Action { None, Toggle, Choose, Refresh };
++    static constexpr ULONG_PTR CopyDataId = 0x53574B31; // SWK1
++    static constexpr const wchar_t* RootEnvironment = L"SAKURA_WORKSPACE_ROOT";
++
++    CWorkspacePane() = default;
++    CWorkspacePane(const CWorkspacePane&) = delete;
++    CWorkspacePane& operator=(const CWorkspacePane&) = delete;
++
++    bool Create(HWND owner, HINSTANCE instance)
++    {
++        constexpr DWORD buttonStyle = WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON;
++        auto makeButton = [&](const wchar_t* text, int id) {
++            return ::CreateWindowExW(0, L"BUTTON", text, buttonStyle,
++                0, 0, 0, 0, owner, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
++        };
++        m_toggle = makeButton(L"\x2039", 28801);
++        m_choose = makeButton(L"フォルダーを開く", 28802);
++        m_refresh = makeButton(L"更新", 28803);
++        m_tree = ::CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
++            WS_CHILD | WS_TABSTOP | TVS_HASBUTTONS | TVS_HASLINES |
++            TVS_LINESATROOT | TVS_SHOWSELALWAYS | TVS_DISABLEDRAGDROP,
++            0, 0, 0, 0, owner, reinterpret_cast<HMENU>(static_cast<INT_PTR>(28804)), instance, nullptr);
++        if (!m_toggle || !m_choose || !m_refresh || !m_tree) {
++            Destroy();
++            return false;
++        }
++        for (HWND control : {m_toggle, m_choose, m_refresh, m_tree}) {
++            ::SendMessageW(control, WM_SETFONT,
++                reinterpret_cast<WPARAM>(::GetStockObject(DEFAULT_GUI_FONT)), FALSE);
++        }
++        ::SendMessageW(m_tree, CCM_SETUNICODEFORMAT, TRUE, 0);
++        ::EnableWindow(m_refresh, FALSE);
++        return true;
++    }
++
++    void Destroy()
++    {
++        for (HWND* handle : {&m_tree, &m_toggle, &m_choose, &m_refresh}) {
++            if (*handle && ::IsWindow(*handle)) ::DestroyWindow(*handle);
++            *handle = nullptr;
++        }
++        m_nodes.clear();
++        m_root.clear();
++    }
++
++    bool IsTree(HWND control) const { return m_tree && control == m_tree; }
++    bool Ready() const { return m_tree != nullptr; }
++    const std::wstring& Root() const { return m_root; }
++
++    Action ButtonAction(HWND control) const
++    {
++        if (!control) return Action::None;
++        if (control == m_toggle) return Action::Toggle;
++        if (control == m_choose) return Action::Choose;
++        if (control == m_refresh) return Action::Refresh;
++        return Action::None;
++    }
++
++    void Toggle()
++    {
++        m_expanded = !m_expanded;
++        ::SetWindowTextW(m_toggle, m_expanded ? L"\x2039" : L"\x203A");
++    }
++
++    // Returns the editor width consumed by the panel. Never leaves a negative width.
++    int Layout(int x, int y, int width, int height, int desired, int rail, int buttonHeight, bool enabled)
++    {
++        if (!Ready()) return 0;
++        if (!enabled || width < rail * 3 || height < buttonHeight * 2) {
++            SetVisible(false, false);
++            return 0;
++        }
++        const int pane = m_expanded ? (std::min)(desired, width / 2) : rail;
++        // On a narrow editor leave a small collapsed rail instead of clipping buttons.
++        const bool expanded = m_expanded && pane >= rail * 5;
++        if (!expanded) {
++            ::SetWindowTextW(m_toggle, L"\x203A");
++            ::MoveWindow(m_toggle, x, y, rail, buttonHeight, TRUE);
++            SetVisible(true, false);
++            return rail;
++        }
++        ::SetWindowTextW(m_toggle, L"\x2039");
++        const int refresh = rail * 2;
++        ::MoveWindow(m_toggle, x, y, rail, buttonHeight, TRUE);
++        ::MoveWindow(m_choose, x + rail, y, pane - rail - refresh, buttonHeight, TRUE);
++        ::MoveWindow(m_refresh, x + pane - refresh, y, refresh, buttonHeight, TRUE);
++        ::MoveWindow(m_tree, x, y + buttonHeight, pane, height - buttonHeight, TRUE);
++        SetVisible(true, true);
++        return pane;
++    }
++
++    void RestoreInherited()
++    {
++        wchar_t root[MAX_PATH]{};
++        DWORD length = ::GetEnvironmentVariableW(RootEnvironment, root, MAX_PATH);
++        if (length && length < MAX_PATH) SetRoot(root, true);
++    }
++
++    bool SetRoot(std::wstring root, bool expand)
++    {
++        if (!Ready() || root.empty() || root.size() >= MAX_PATH) return false;
++        const DWORD attr = ::GetFileAttributesW(root.c_str());
++        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) return false;
++        ::SendMessageW(m_tree, TVM_DELETEITEM, 0, reinterpret_cast<LPARAM>(TVI_ROOT));
++        m_nodes.clear();
++        m_root = std::move(root);
++        ::SetEnvironmentVariableW(RootEnvironment, m_root.c_str());
++        auto item = AddItem(TVI_ROOT, m_root, m_root, true, true);
++        ::EnableWindow(m_refresh, TRUE);
++        if (expand && item) TreeView_Expand(m_tree, item, TVE_EXPAND);
++        return item != nullptr;
++    }
++
++    bool Refresh()
++    {
++        return !m_root.empty() && SetRoot(m_root, true);
++    }
++
++    // Returns a file to open; parent invokes the original Sakura document pipeline.
++    std::wstring OnNotify(const NMHDR& hdr)
++    {
++        if (!IsTree(hdr.hwndFrom)) return {};
++        if (hdr.code == TVN_ITEMEXPANDINGW) {
++            const auto& info = reinterpret_cast<const NMTREEVIEWW&>(hdr);
++            if (info.action == TVE_EXPAND) Populate(info.itemNew.hItem);
++        } else if (hdr.code == TVN_DELETEITEMW) {
++            const auto& info = reinterpret_cast<const NMTREEVIEWW&>(hdr);
++            m_nodes.erase(info.itemOld.hItem);
++        } else if (hdr.code == NM_DBLCLK || hdr.code == NM_RETURN) {
++            HTREEITEM item = nullptr;
++            if (hdr.code == NM_DBLCLK) {
++                TVHITTESTINFO hit{};
++                ::GetCursorPos(&hit.pt);
++                ::ScreenToClient(m_tree, &hit.pt);
++                TreeView_HitTest(m_tree, &hit);
++                if (hit.flags & TVHT_ONITEM) item = hit.hItem;
++            } else {
++                item = TreeView_GetSelection(m_tree);
++            }
++            auto it = m_nodes.find(item);
++            if (it != m_nodes.end()) {
++                if (!it->second.directory && !it->second.path.empty()) return it->second.path;
++                if (hdr.code == NM_RETURN && it->second.expandable)
++                    TreeView_Expand(m_tree, item, TVE_TOGGLE);
++            }
++        }
++        return {};
++    }
++
++private:
++    struct Node {
++        std::wstring path;
++        bool directory = false;
++        bool expandable = false;
++        bool loaded = false;
++    };
++    struct Entry {
++        std::wstring name;
++        bool directory = false;
++        bool expandable = false;
++    };
++
++    static std::wstring Join(const std::wstring& parent, const std::wstring& name)
++    {
++        return parent + ((parent.back() == L'\\' || parent.back() == L'/') ? L"" : L"\\") + name;
++    }
++
++    void SetVisible(bool rail, bool content)
++    {
++        ::ShowWindow(m_toggle, rail ? SW_SHOWNA : SW_HIDE);
++        for (HWND hwnd : {m_choose, m_refresh, m_tree})
++            ::ShowWindow(hwnd, content ? SW_SHOWNA : SW_HIDE);
++    }
++
++    HTREEITEM AddItem(HTREEITEM parent, std::wstring label, std::wstring path, bool directory, bool expandable)
++    {
++        TVINSERTSTRUCTW item{};
++        item.hParent = parent;
++        item.hInsertAfter = TVI_LAST;
++        item.item.mask = TVIF_TEXT | TVIF_CHILDREN;
++        item.item.pszText = label.data();
++        item.item.cChildren = expandable ? 1 : 0;
++        auto handle = reinterpret_cast<HTREEITEM>(::SendMessageW(m_tree, TVM_INSERTITEMW, 0,
++            reinterpret_cast<LPARAM>(&item)));
++        if (handle) m_nodes.emplace(handle, Node{std::move(path), directory, expandable, false});
++        return handle;
++    }
++
++    void Populate(HTREEITEM parent)
++    {
++        auto it = m_nodes.find(parent);
++        if (it == m_nodes.end() || it->second.loaded || !it->second.expandable) return;
++        it->second.loaded = true;
++        const auto path = it->second.path;
++        const auto pattern = Join(path, L"*");
++        if (pattern.size() >= MAX_PATH) {
++            AddItem(parent, L"[path too long]", {}, true, false);
++            return;
++        }
++        WIN32_FIND_DATAW found{};
++        auto handle = ::FindFirstFileW(pattern.c_str(), &found);
++        if (handle == INVALID_HANDLE_VALUE) {
++            const auto err = ::GetLastError();
++            if (err == ERROR_FILE_NOT_FOUND || err == ERROR_NO_MORE_FILES) {
++                TVITEMW item{};
++                item.mask = TVIF_CHILDREN;
++                item.hItem = parent;
++                item.cChildren = 0;
++                ::SendMessageW(m_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&item));
++            } else {
++                AddItem(parent, L"[cannot read folder]", {}, true, false);
++            }
++            return;
++        }
++        struct FindGuard {
++            HANDLE handle;
++            ~FindGuard() { ::FindClose(handle); }
++        } guard{handle};
++        std::vector<Entry> entries;
++        constexpr size_t limit = 2000;
++        bool truncated = false;
++        do {
++            const std::wstring name(found.cFileName);
++            if (name == L"." || name == L"..") continue;
++            if (entries.size() == limit) { truncated = true; break; }
++            bool directory = !!(found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY);
++            // Do not follow directory junctions/symlinks into loops or other trees.
++            bool expandable = directory && !(found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
++            entries.push_back({name, directory, expandable});
++        } while (::FindNextFileW(handle, &found));
++        std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
++            if (a.directory != b.directory) return a.directory > b.directory;
++            const auto result = ::CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE);
++            return result == CSTR_LESS_THAN || (result == CSTR_EQUAL && a.name < b.name);
++        });
++        for (const auto& entry : entries) {
++            auto file = Join(path, entry.name);
++            if (file.size() >= MAX_PATH) {
++                AddItem(parent, entry.name + L" [path too long]", {}, true, false);
++                continue;
++            }
++            AddItem(parent, entry.name + (entry.directory && !entry.expandable ? L" [link]" : L""),
++                std::move(file), entry.directory, entry.expandable);
++        }
++        if (truncated) AddItem(parent, L"[2,000 item limit - use a smaller folder]", {}, true, false);
++        if (entries.empty()) {
++            TVITEMW item{};
++            item.mask = TVIF_CHILDREN;
++            item.hItem = parent;
++            item.cChildren = 0;
++            ::SendMessageW(m_tree, TVM_SETITEMW, 0, reinterpret_cast<LPARAM>(&item));
++        }
++    }
++
++    HWND m_toggle = nullptr;
++    HWND m_choose = nullptr;
++    HWND m_refresh = nullptr;
++    HWND m_tree = nullptr;
++    bool m_expanded = true;
++    std::wstring m_root;
++    std::map<HTREEITEM, Node> m_nodes;
++};
+diff --git a/src/test/cpp/tests1/test-csharedata.cpp b/src/test/cpp/tests1/test-csharedata.cpp
+index a7030df..56b1544 100644
+--- a/src/test/cpp/tests1/test-csharedata.cpp
++++ b/src/test/cpp/tests1/test-csharedata.cpp
+@@ -411,14 +411,14 @@ MATCHER(IsInitializedCommonSettingWindow, "Checks if CommonSetting_Window is pro
+ MATCHER_P2(IsInitializedCommonSettingTabBar, lfIconTitle, nIconPointSize, "Checks if CommonSetting_TabBar is properly initialized") {
+     const CommonSetting_TabBar& sTabBar = arg;
+ 
+-	EXPECT_THAT(sTabBar.m_bDispTabWnd, IsFalse());
++	EXPECT_THAT(sTabBar.m_bDispTabWnd, IsTrue()); // Workspace default
+ 	EXPECT_THAT(sTabBar.m_bDispTabWndMultiWin, IsFalse());
+ 
+ 	EXPECT_THAT(sTabBar.m_szTabWndCaption, StrEq(L"${w?【Grep】$h$:【アウトプット】$:$f$n$}${U?(更新)$}${R?(ビューモード)$:(上書き禁止)$}${M?【キーマクロの記録中】$}"));	// 👈バグ。 STR_ERR_CSHAREDATA10を更新して使うべき。
+ 
+ 	EXPECT_THAT(sTabBar.m_bSameTabWidth, IsFalse());
+ 	EXPECT_THAT(sTabBar.m_bDispTabIcon, IsFalse());
+-	EXPECT_THAT(sTabBar.m_bDispTabClose, DISPTABCLOSE_NO);
++	EXPECT_THAT(sTabBar.m_bDispTabClose, DISPTABCLOSE_ALLWAYS); // Workspace default
+ 	EXPECT_THAT(sTabBar.m_bSortTabList, IsTrue());
+ 	EXPECT_THAT(sTabBar.m_bTab_RetainEmptyWin, IsTrue());
+ 	EXPECT_THAT(sTabBar.m_bTab_CloseOneWin, IsFalse());
+diff --git a/tools/workspace/pane-smoke.cpp b/tools/workspace/pane-smoke.cpp
+new file mode 100644
+index 0000000..d1a5c92
+--- /dev/null
++++ b/tools/workspace/pane-smoke.cpp
+@@ -0,0 +1,77 @@
++// Windows SDK compile/link smoke test of the new native workspace component.
++// This standalone program is not Sakura Editor and is not the fork executable.
++// SPDX-License-Identifier: Zlib
++#ifndef UNICODE
++#define UNICODE
++#endif
++#ifndef _UNICODE
++#define _UNICODE
++#endif
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include "../../sakura_core/window/CWorkspacePane.h"
++
++static CWorkspacePane pane;
++static HINSTANCE instance;
++static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
++{
++    switch (msg) {
++    case WM_CREATE:
++        if (!pane.Create(hwnd, instance)) return -1;
++        pane.RestoreInherited();
++        return 0;
++    case WM_SIZE:
++        pane.Layout(0, 0, LOWORD(lParam), HIWORD(lParam), 320, 32, 28, true);
++        return 0;
++    case WM_COMMAND: {
++        auto action = pane.ButtonAction(reinterpret_cast<HWND>(lParam));
++        if (action == CWorkspacePane::Action::Toggle) {
++            pane.Toggle();
++            RECT rc{};
++            GetClientRect(hwnd, &rc);
++            pane.Layout(0, 0, rc.right, rc.bottom, 320, 32, 28, true);
++        } else if (action == CWorkspacePane::Action::Choose) {
++            wchar_t path[MAX_PATH]{};
++            GetCurrentDirectoryW(MAX_PATH, path);
++            pane.SetRoot(path, true);
++        } else if (action == CWorkspacePane::Action::Refresh) {
++            pane.Refresh();
++        }
++        return 0;
++    }
++    case WM_NOTIFY: {
++        auto path = pane.OnNotify(*reinterpret_cast<NMHDR*>(lParam));
++        if (!path.empty()) MessageBoxW(hwnd, path.c_str(), L"Selected file", MB_OK);
++        return 0;
++    }
++    case WM_DESTROY:
++        pane.Destroy();
++        PostQuitMessage(0);
++        return 0;
++    }
++    return DefWindowProcW(hwnd, msg, wParam, lParam);
++}
++int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int show)
++{
++    instance = inst;
++    INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_TREEVIEW_CLASSES };
++    InitCommonControlsEx(&controls);
++    WNDCLASSW cls{};
++    cls.hInstance = inst;
++    cls.lpfnWndProc = Proc;
++    cls.lpszClassName = L"SakuraWorkspacePaneSmoke";
++    cls.hCursor = LoadCursorW(nullptr, IDC_ARROW);
++    cls.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
++    if (!RegisterClassW(&cls)) return 1;
++    HWND hwnd = CreateWindowExW(0, cls.lpszClassName, L"Workspace component smoke test",
++        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 800, 600, nullptr, nullptr, inst, nullptr);
++    if (!hwnd) return 2;
++    ShowWindow(hwnd, show);
++    MSG msg{};
++    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
++        TranslateMessage(&msg);
++        DispatchMessageW(&msg);
++    }
++    return static_cast<int>(msg.wParam);
++}
