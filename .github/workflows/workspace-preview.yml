@@ -1,0 +1,105 @@
+name: Sakura Workspace x64 test build
+
+# Manual only. Do not automatically start upstream multi-platform CI.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      VCPKG_ROOT: ${{ github.workspace }}\tools\vcpkg
+      VCPKG_BINARY_SOURCES: clear
+      CI_ACCOUNT_NAME: ${{ github.actor }}
+      CI_REPO_NAME: ${{ github.repository }}
+      CI_BUILD_VERSION: ${{ github.run_id }}
+      CI_BUILD_NUMBER: ${{ github.run_number }}
+      CI_BUILD_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      GITHUB_COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+    steps:
+      - name: Checkout fork and dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # upstream pin
+        with:
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - name: Apply reviewed workspace changes to the tested upstream revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp SakuraWorkspace.patch "$RUNNER_TEMP/SakuraWorkspace.patch"
+          git checkout --detach 35fdf0bdde755925d6f14cf8ca22783d06d7393c
+          git submodule sync
+          git submodule update --init
+          git apply --check "$RUNNER_TEMP/SakuraWorkspace.patch"
+          git apply "$RUNNER_TEMP/SakuraWorkspace.patch"
+      - name: MSBuild
+        uses: microsoft/setup-msbuild@30375c66a4eea26614e0d39710365f22f8b0af57 # upstream pin
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # upstream pin
+        with:
+          python-version: '3.14.3'
+          architecture: x64
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # upstream pin
+        with:
+          activate-environment: true
+      - name: Python dependencies
+        run: uv pip install --require-hashes --no-build --no-deps -r requirements.txt
+      - name: CTags
+        continue-on-error: true
+        run: winget install --id UniversalCtags.Ctags --exact --accept-package-agreements --accept-source-agreements
+      - name: DiffUtils
+        continue-on-error: true
+        run: winget install --id GnuWin32.DiffUtils --exact --accept-package-agreements --accept-source-agreements
+      - name: Bootstrap vcpkg
+        working-directory: tools/vcpkg
+        run: |
+          .\bootstrap-vcpkg.bat -disableMetrics
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg bootstrap failed" }
+      - name: Build modified Sakura x64 Release
+        id: build
+        shell: cmd
+        run: build-sln.bat x64 Release
+      - name: Native unit tests (if configured)
+        id: tests
+        run: |
+          if (Test-Path 'build/x64/CMakeTools/CTestTestfile.cmake') {
+            ctest --test-dir build/x64/CMakeTools -C Release -R '^UnitTest$' --output-on-failure
+            if ($LASTEXITCODE -ne 0) { throw "Unit tests failed" }
+          } else {
+            Write-Warning "CMake CTest configuration unavailable; unit tests not run."
+          }
+      - name: Stage portable package
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          $output = 'x64/Release'
+          if (-not (Test-Path "$output/sakura.exe")) { throw "sakura.exe not found" }
+          $dest = 'workspace-artifact/SakuraWorkspace'
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          Get-ChildItem $output -File | Where-Object {
+            $_.Extension -in '.exe', '.dll' -and $_.Name -ne 'tests1.exe'
+          } | Copy-Item -Destination $dest
+          if (Test-Path "$output/dict") { Copy-Item "$output/dict" $dest -Recurse }
+          Copy-Item LICENSE,WORKSPACE.md $dest
+          Get-FileHash "$dest/sakura.exe" -Algorithm SHA256 | Format-List | Out-File "$dest/SHA256.txt"
+      - name: Upload portable test build
+        if: always() && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # upstream pin
+        with:
+          name: SakuraWorkspace-x64
+          path: workspace-artifact/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # upstream pin
+        with:
+          name: SakuraWorkspace-build-log
+          path: msbuild-x64-Release.log
+          if-no-files-found: warn
+          retention-days: 14
